@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>BUBAK TV - ESTAFET OTOMATIS</title>
+    
+    <script src="https://www.gstatic.com/firebasejs/9.10.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.10.0/firebase-database-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.10.0/firebase-storage-compat.js"></script>
+
+    <style>
+        :root { --neon: #00e5ff; --purple: #a020f0; --bg: #050505; }
+        body { margin: 0; background: var(--bg); color: white; font-family: sans-serif; }
+        .jam-digital { font-size: 3rem; text-align: center; color: var(--neon); padding: 20px; font-weight: bold; border-bottom: 2px solid var(--purple); }
+        .container { padding: 15px; max-width: 500px; margin: auto; }
+        .card { background: #0a0a1a; border: 1px solid #222; padding: 15px; border-radius: 12px; margin-bottom: 20px; }
+        input, select { width: 100%; padding: 15px; margin: 8px 0; background: #000; border: 1px solid #333; color: white; border-radius: 8px; box-sizing: border-box; }
+        .btn-kunci { width: 100%; padding: 20px; background: #00c853; color: white; border: none; border-radius: 8px; font-weight: bold; font-size: 1.2rem; cursor: pointer; }
+        
+        /* DAFTAR TAYANG */
+        .list-box { background: #000; border-radius: 10px; border: 1px solid #111; margin-top: 10px; }
+        .item-tayang { display: flex; align-items: center; padding: 15px; border-bottom: 1px solid #1a1a1a; animation: masuk 0.3s ease; }
+        @keyframes masuk { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: scale(1); } }
+        .item-tayang b { flex: 1; }
+        .badge { background: var(--purple); padding: 4px 8px; border-radius: 4px; font-size: 10px; margin: 0 10px; }
+        .wkt { color: var(--neon); font-weight: bold; font-size: 14px; }
+
+        #layar-siaran { position: fixed; inset: 0; background: #000; z-index: 9999; display: none; }
+        video { width: 100%; height: 100%; }
+    </style>
+</head>
+<body>
+
+    <div class="jam-digital" id="clock">00:00:00</div>
+
+    <div class="container">
+        <div class="card">
+            <input type="text" id="judul" placeholder="NAMA ACARA...">
+            <select id="tipe" onchange="cekTipe()">
+                <option value="JAM BARU">JAM BARU (PAKAI JAM)</option>
+                <option value="ESTAFET">ESTAFET (LANGSUNG NYAMBUNG)</option>
+            </select>
+            <input type="time" id="waktu">
+            <input type="file" id="media" accept="video/*">
+            <button class="btn-kunci" onclick="kunciKeDaftar()">KUNCI DAFTAR</button>
+        </div>
+
+        <div style="color:var(--neon); font-weight:bold; margin-left:5px;">DAFTAR TAYANG MASUK:</div>
+        <div id="box-daftar" class="list-box"></div>
+    </div>
+
+    <div id="layar-siaran">
+        <video id="vid-player" playsinline></video>
+    </div>
+
+<script>
+    const firebaseConfig = { databaseURL: "https://tvlivebubak-default-rtdb.firebaseio.com", storageBucket: "tvlivebubak.firebasestorage.app" };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database().ref("siaran_estafet");
+    const storage = firebase.storage();
+
+    let antrean = [];
+    let tayang = false;
+
+    // Sembunyikan Jam jika pilih Estafet
+    function cekTipe() {
+        const t = document.getElementById('tipe').value;
+        document.getElementById('waktu').style.display = (t === "ESTAFET") ? "none" : "block";
+    }
+
+    // Jam & Trigger
+    setInterval(() => {
+        const now = new Date();
+        const jam = now.toLocaleTimeString('id-ID', {hour12: false});
+        document.getElementById('clock').innerText = jam;
+
+        const match = antrean.find(v => v.tipe === "JAM BARU" && v.waktu === jam.substring(0, 5));
+        if (match && !tayang) mulaiSiaran(match);
+    }, 1000);
+
+    async function kunciKeDaftar() {
+        const f = document.getElementById('media').files[0];
+        const j = document.getElementById('judul').value;
+        const t = document.getElementById('tipe').value;
+        const w = (t === "ESTAFET") ? "NYAMBUNG" : document.getElementById('waktu').value;
+
+        if(!f || !j) return;
+
+        const ref = db.push();
+        // Langsung tampil di daftar
+        ref.set({ judul: j, tipe: t, waktu: w, url: "uploading", ts: Date.now() });
+        document.getElementById('judul').value = "";
+
+        const sRef = storage.ref('files/' + ref.key);
+        await sRef.put(f);
+        const url = await sRef.getDownloadURL();
+        await ref.update({ url: url });
+    }
+
+    db.on("value", snap => {
+        antrean = [];
+        let html = "";
+        snap.forEach(c => {
+            const d = { id: c.key, ...c.val() };
+            antrean.push(d);
+            html += `<div class="item-tayang">
+                <b>${d.judul}</b>
+                <span class="badge">${d.tipe}</span>
+                <span class="wkt">${d.waktu}</span>
+            </div>`;
+        });
+        document.getElementById('box-daftar').innerHTML = html;
+        antrean.sort((a, b) => a.ts - b.ts);
+    });
+
+    function mulaiSiaran(v) {
+        tayang = true;
+        const l = document.getElementById('layar-siaran');
+        const p = document.getElementById('vid-player');
+        l.style.display = 'block';
+        p.src = v.url;
+        p.play();
+
+        p.onended = async () => {
+            await db.child(v.id).remove();
+            const sisa = antrean.filter(i => i.id !== v.id);
+            // CEK ESTAFET: Jika yang berikutnya ESTAFET, langsung putar
+            if (sisa.length > 0 && sisa[0].tipe === "ESTAFET") {
+                mulaiSiaran(sisa[0]);
+            } else {
+                tayang = false;
+                l.style.display = 'none';
+            }
+        };
+    }
+</script>
+</body>
+<style>html{
+ color:darkviolet;
+ font-size:25px;
+ font-weight:600;
+}
+</style><script>/*Here write your javascript code*/</script></html>
